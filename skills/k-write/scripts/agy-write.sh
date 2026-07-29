@@ -11,7 +11,7 @@ STYLE="$SKILL_DIR/prompts/write.ko.md"
 BRIEF=""
 OUT=""
 CID=""
-TIMEOUT="300s"
+TIMEOUT="240s"   # Bash 도구 타임아웃(300s)보다 먼저 끝나야 읽을 수 있는 에러가 남는다
 WITH_STYLE=0
 MAX_BYTES=28000   # Windows 명령줄 한도(약 32KB) 대비 여유분
 
@@ -25,7 +25,7 @@ usage: agy-write.sh --brief <file> [options]
   --style <file|none>   지침 파일. 기본 prompts/write.ko.md, none이면 미첨부.
   --conversation <id>   이어쓰기. 지정하면 지침을 다시 보내지 않는다.
   --with-style          --conversation 과 함께 지침을 강제로 다시 보낼 때.
-  --timeout <dur>       agy --print-timeout 값. 기본 300s.
+  --timeout <dur>       agy --print-timeout 값. 기본 240s.
 
 본문은 --out 파일(또는 stdout)로, 아래 요약은 stderr로 나간다:
   CID=<conversation_id>
@@ -35,14 +35,19 @@ usage: agy-write.sh --brief <file> [options]
 USAGE
 }
 
+# 값이 필요한 옵션인데 값이 없으면 shift 2 가 실패하고 루프가 무한히 돈다.
+need_val() {
+  [ "$2" -ge 2 ] || { echo "ERROR: $1 옵션에 값이 없다." >&2; exit 2; }
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
-    --brief)        BRIEF="${2:-}"; shift 2;;
-    --out)          OUT="${2:-}"; shift 2;;
-    --model)        MODEL="${2:-}"; shift 2;;
-    --style)        STYLE="${2:-}"; shift 2;;
-    --conversation) CID="${2:-}"; shift 2;;
-    --timeout)      TIMEOUT="${2:-}"; shift 2;;
+    --brief)        need_val "$1" "$#"; BRIEF="$2"; shift 2;;
+    --out)          need_val "$1" "$#"; OUT="$2"; shift 2;;
+    --model)        need_val "$1" "$#"; MODEL="$2"; shift 2;;
+    --style)        need_val "$1" "$#"; STYLE="$2"; shift 2;;
+    --conversation) need_val "$1" "$#"; CID="$2"; shift 2;;
+    --timeout)      need_val "$1" "$#"; TIMEOUT="$2"; shift 2;;
     --with-style)   WITH_STYLE=1; shift;;
     -h|--help)      usage; exit 0;;
     *) echo "ERROR: 알 수 없는 옵션: $1" >&2; usage >&2; exit 2;;
@@ -54,6 +59,27 @@ command -v agy >/dev/null 2>&1 || {
 
 [ -n "$BRIEF" ] || { echo "ERROR: --brief 는 필수." >&2; exit 2; }
 [ -f "$BRIEF" ] || { echo "ERROR: 브리프 파일 없음: $BRIEF" >&2; exit 2; }
+
+# 존재하지 않아도 되는 경로까지 정규화한다(--out 은 아직 없는 파일일 수 있다).
+abspath() {
+  local d b
+  d=$(dirname -- "$1"); b=$(basename -- "$1")
+  d=$(cd -- "$d" 2>/dev/null && pwd) || { echo "$1"; return; }
+  echo "$d/$b"
+}
+
+if [ -n "$OUT" ]; then
+  OUT_DIR=$(dirname -- "$OUT")
+  [ -d "$OUT_DIR" ] || mkdir -p -- "$OUT_DIR" 2>/dev/null
+  [ -d "$OUT_DIR" ] || { echo "ERROR: --out 상위 디렉터리를 만들 수 없다: $OUT_DIR" >&2; exit 2; }
+  # 입력 파일을 결과로 덮어쓰면 원본이 사라진다.
+  for src in "$BRIEF" "$STYLE"; do
+    [ "$src" = "none" ] && continue
+    if [ "$(abspath "$OUT")" = "$(abspath "$src")" ]; then
+      echo "ERROR: --out 이 입력 파일과 같다: $OUT" >&2; exit 2
+    fi
+  done
+fi
 
 # 지침 첨부 여부: 이어쓰기면 기본 미첨부(이미 대화 맥락에 있음)
 ATTACH_STYLE=1
@@ -74,9 +100,10 @@ if [ "$BYTES" -gt "$MAX_BYTES" ]; then
   exit 4
 fi
 
+# Windows 스토어의 python.exe 스텁처럼 PATH 에는 있으나 실행되지 않는 것을 걸러낸다.
 PY=""
 for c in python python3 py; do
-  if command -v "$c" >/dev/null 2>&1; then PY="$c"; break; fi
+  if command -v "$c" >/dev/null 2>&1 && "$c" -c "pass" >/dev/null 2>&1; then PY="$c"; break; fi
 done
 
 ARGS=(--print-timeout "$TIMEOUT" --model "$MODEL")
@@ -94,9 +121,25 @@ fi
 RC=$?
 
 if [ "$RC" -ne 0 ]; then
-  echo "ERROR: agy 실행 실패 (exit $RC)" >&2
+  # 실패해도 JSON 이면 error 필드에 사람이 읽을 이유가 들어 있다. 원본 JSON을 통째로 뱉지 않는다.
+  MSG=""
+  if [ -n "$PY" ] && [ "$(head -c 1 "$RAWFILE" 2>/dev/null)" = "{" ]; then
+    MSG=$("$PY" -c '
+import io, json, sys
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+try:
+    d = json.load(io.open(sys.argv[1], encoding="utf-8"))
+    sys.stdout.write(d.get("error") or d.get("status") or "")
+except Exception:
+    pass
+' "$RAWFILE" 2>/dev/null)
+  fi
+  echo "ERROR: agy 실행 실패 (exit $RC)${MSG:+ — $MSG}" >&2
   head -20 "$ERRFILE" >&2
-  head -5 "$RAWFILE" >&2
+  [ -n "$MSG" ] || head -5 "$RAWFILE" >&2
   exit 5
 fi
 

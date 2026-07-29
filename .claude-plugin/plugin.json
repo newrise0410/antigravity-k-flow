@@ -1,6 +1,6 @@
 {
   "name": "k-flow",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "한국어 산문 작성을 Antigravity CLI(agy)에 위임한다. Claude는 자료 수집·구조 설계·사실 검증을 맡고, 한국어 문장은 agy가 쓴다.",
   "homepage": "https://github.com/newrise0410/antigravity-k-flow#readme",
   "repository": "https://github.com/newrise0410/antigravity-k-flow",
