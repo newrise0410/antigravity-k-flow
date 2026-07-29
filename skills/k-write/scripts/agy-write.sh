@@ -100,15 +100,28 @@ if [ "$RC" -ne 0 ]; then
   exit 5
 fi
 
-if grep -qE 'no output produced|auto-denied' "$RAWFILE" 2>/dev/null; then
-  echo "ERROR: agy가 권한 문제로 응답을 내지 못했다. 브리프에 파일을 읽거나 명령을 실행하라는 지시가 없는지 확인할 것." >&2
-  head -5 "$RAWFILE" >&2
-  exit 6
-fi
+# 권한 거부 감지. 본문 어디든 검사하면 원고에 'auto-denied' 같은 단어가 있을 때
+# 오탐하므로, agy가 실패 메시지만 단독으로 뱉는 첫 줄에서만 판정한다.
+# JSON 모드({로 시작)는 아래 파서가 status와 본문 첫 줄로 판정한다.
+FIRST_LINE=$(head -1 "$RAWFILE" 2>/dev/null)
+case "$FIRST_LINE" in
+  \{*) ;;
+  *"no output produced"*|*"auto-denied"*)
+    echo "ERROR: agy가 권한 문제로 응답을 내지 못했다. 브리프에 파일을 읽거나 명령을 실행하라는 지시가 없는지 확인할 것." >&2
+    head -5 "$RAWFILE" >&2
+    exit 6;;
+esac
 
 if [ -n "$PY" ]; then
   "$PY" - "$RAWFILE" "${OUT:--}" <<'PYEOF'
 import io, json, sys
+
+# Windows 기본 코드페이지로 나가면 한글 메시지가 깨진다.
+for _s in (sys.stderr, sys.stdout):
+    try:
+        _s.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
 
 raw_path, out_path = sys.argv[1], sys.argv[2]
 raw = io.open(raw_path, encoding="utf-8", errors="replace").read()
@@ -133,8 +146,18 @@ if status != "SUCCESS":
     sys.stderr.write("ERROR: agy status=%s\n%s\n" % (status, raw[:500]))
     sys.exit(8)
 if not text.strip():
-    sys.stderr.write("ERROR: 빈 응답\n")
-    sys.exit(9)
+    # JSON 모드에서 권한이 거부되면 status=SUCCESS 인데 response 가 빈 문자열로 온다.
+    sys.stderr.write("ERROR: agy가 빈 응답을 냈다. 브리프가 파일 읽기나 명령 실행을 "
+                     "요구하면 권한이 거부돼 이렇게 된다. 자료를 브리프 안에 직접 넣을 것.\n")
+    sys.exit(6)
+
+# 텍스트 모드에서는 권한 거부 메시지가 본문 대신 단독 한 줄로 온다. 첫 줄에서만 판정해 오탐을 막는다.
+first_line = text.strip().split("\n", 1)[0]
+if "no output produced" in first_line or "auto-denied" in first_line:
+    sys.stderr.write("ERROR: agy가 권한 문제로 응답을 내지 못했다. "
+                     "브리프에 파일을 읽거나 명령을 실행하라는 지시가 없는지 확인할 것.\n"
+                     + first_line + "\n")
+    sys.exit(6)
 
 if out_path != "-":
     with io.open(out_path, "w", encoding="utf-8", newline="\n") as f:

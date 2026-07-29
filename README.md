@@ -103,7 +103,7 @@ pwsh -File .\install.ps1 -Copy        # 정션 대신 복사
 pwsh -File .\install.ps1 -Uninstall   # 제거
 ```
 
-저장소 파일을 고치면 정션을 통해 즉시 반영된다. 플러그인과 로컬 설치를 동시에 하면 `/k-flow:k-write`와 `/k-write`가 함께 뜨니 하나만 쓰는 걸 권한다.
+저장소 파일을 고치면 정션으로 즉시 반영된다. 플러그인과 로컬 설치를 동시에 하면 `/k-flow:k-write`와 `/k-write`가 함께 뜨니 하나만 쓰는 걸 권한다.
 
 ## 요구 사항
 

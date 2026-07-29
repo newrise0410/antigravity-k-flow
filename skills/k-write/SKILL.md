@@ -220,7 +220,7 @@ bash "$KW/scripts/agy-write.sh" \
 |------|------|
 | `ERROR: agy CLI를 찾을 수 없다` | Antigravity CLI 설치와 PATH 확인 안내. `C:\Users\<user>\AppData\Local\agy\bin` |
 | `ERROR: 프롬프트 …바이트 … 한도 초과` | 브리프를 섹션으로 나눠 `--conversation`으로 이어 호출 |
-| `ERROR: agy가 권한 문제로 응답을 내지 못했다` | 브리프에 파일을 읽거나 명령을 실행하라는 지시가 있다. 자료를 브리프 안에 직접 넣는다 |
+| `ERROR: agy가 권한 문제로 응답을 내지 못했다` 또는 `빈 응답을 냈다` | 브리프에 파일을 읽거나 명령을 실행하라는 지시가 있다. 자료를 브리프 안에 직접 넣는다 |
 | `STATUS` 가 `SUCCESS`가 아님 | 원문 메시지를 그대로 사용자에게 전달. 모델을 `gemini-3.1-pro-low`로 낮춰 재시도 |
 | 5분 타임아웃 | 섹션을 더 잘게 나눈다. 또는 `--model gemini-3.6-flash-high` |
 | 응답이 영어로 나옴 | 브리프 첫 줄에 `한국어로만 쓴다`를 추가해 재호출 |
