@@ -1,0 +1,27 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "antigravity-k-flow",
+  "description": "한국어 글쓰기를 Antigravity CLI(agy)에 위임하는 Claude Code 플러그인",
+  "owner": {
+    "name": "newrise0410"
+  },
+  "plugins": [
+    {
+      "name": "k-flow",
+      "source": "./",
+      "description": "한국어 보고서·공지·제안서 등 산문을 Antigravity CLI(agy)가 쓰게 한다. Claude는 자료 수집·구조 설계·사실 검증만 맡아 문체 문제를 우회하고, 브리프에 없는 사실이 들어가지 않도록 검증한다. 기존 한국어 원고의 번역투·AI 티를 걷어내는 재작성 모드 포함.",
+      "version": "0.1.0",
+      "license": "MIT",
+      "category": "productivity",
+      "keywords": [
+        "claude-code",
+        "agent-skills",
+        "korean",
+        "korean-writing",
+        "antigravity",
+        "agy",
+        "writing"
+      ]
+    }
+  ]
+}

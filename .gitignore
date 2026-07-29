@@ -1,0 +1,12 @@
+# k-write 작업 산출물 (브리프·섹션 결과물)
+.k-write/
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# 편집기
+.vscode/
+.idea/
+*.swp

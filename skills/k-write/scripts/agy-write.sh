@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# agy-write.sh — 브리프 파일을 agy CLI에 넘겨 한국어 본문을 생성한다.
+# 자료는 명령줄 인자로 인라인 전달한다(파일 읽기 권한 프롬프트 회피 + 속도).
+set -u
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SKILL_DIR=$(dirname "$SCRIPT_DIR")
+
+MODEL="gemini-3.1-pro-high"
+STYLE="$SKILL_DIR/prompts/write.ko.md"
+BRIEF=""
+OUT=""
+CID=""
+TIMEOUT="300s"
+WITH_STYLE=0
+MAX_BYTES=28000   # Windows 명령줄 한도(약 32KB) 대비 여유분
+
+usage() {
+  cat <<'USAGE'
+usage: agy-write.sh --brief <file> [options]
+
+  --brief <file>        브리프 파일 (필수). <자료> 블록을 담은 텍스트.
+  --out <file>          결과 저장 경로. 없으면 stdout으로 본문 출력.
+  --model <name>        기본 gemini-3.1-pro-high (agy models 로 목록 확인)
+  --style <file|none>   지침 파일. 기본 prompts/write.ko.md, none이면 미첨부.
+  --conversation <id>   이어쓰기. 지정하면 지침을 다시 보내지 않는다.
+  --with-style          --conversation 과 함께 지침을 강제로 다시 보낼 때.
+  --timeout <dur>       agy --print-timeout 값. 기본 300s.
+
+본문은 --out 파일(또는 stdout)로, 아래 요약은 stderr로 나간다:
+  CID=<conversation_id>
+  STATUS=<SUCCESS|...>
+  CHARS=<생성 글자 수>
+  OUT=<저장 경로 또는 ->
+USAGE
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --brief)        BRIEF="${2:-}"; shift 2;;
+    --out)          OUT="${2:-}"; shift 2;;
+    --model)        MODEL="${2:-}"; shift 2;;
+    --style)        STYLE="${2:-}"; shift 2;;
+    --conversation) CID="${2:-}"; shift 2;;
+    --timeout)      TIMEOUT="${2:-}"; shift 2;;
+    --with-style)   WITH_STYLE=1; shift;;
+    -h|--help)      usage; exit 0;;
+    *) echo "ERROR: 알 수 없는 옵션: $1" >&2; usage >&2; exit 2;;
+  esac
+done
+
+command -v agy >/dev/null 2>&1 || {
+  echo "ERROR: agy CLI를 찾을 수 없다. Antigravity CLI 설치 후 PATH 확인." >&2; exit 3; }
+
+[ -n "$BRIEF" ] || { echo "ERROR: --brief 는 필수." >&2; exit 2; }
+[ -f "$BRIEF" ] || { echo "ERROR: 브리프 파일 없음: $BRIEF" >&2; exit 2; }
+
+# 지침 첨부 여부: 이어쓰기면 기본 미첨부(이미 대화 맥락에 있음)
+ATTACH_STYLE=1
+[ "$STYLE" = "none" ] && ATTACH_STYLE=0
+[ -n "$CID" ] && [ "$WITH_STYLE" -eq 0 ] && ATTACH_STYLE=0
+
+if [ "$ATTACH_STYLE" -eq 1 ]; then
+  [ -f "$STYLE" ] || { echo "ERROR: 지침 파일 없음: $STYLE" >&2; exit 2; }
+  PROMPT=$(cat "$STYLE"; printf '\n\n'; cat "$BRIEF")
+else
+  PROMPT=$(cat "$BRIEF")
+fi
+
+BYTES=$(printf '%s' "$PROMPT" | wc -c | tr -d ' ')
+if [ "$BYTES" -gt "$MAX_BYTES" ]; then
+  echo "ERROR: 프롬프트 ${BYTES}바이트 (한글 약 $((BYTES / 3))자). 한도 ${MAX_BYTES}바이트 초과." >&2
+  echo "       브리프를 섹션 단위로 나눠 --conversation 으로 이어서 호출할 것." >&2
+  exit 4
+fi
+
+PY=""
+for c in python python3 py; do
+  if command -v "$c" >/dev/null 2>&1; then PY="$c"; break; fi
+done
+
+ARGS=(--print-timeout "$TIMEOUT" --model "$MODEL")
+[ -n "$CID" ] && ARGS+=(--conversation "$CID")
+
+ERRFILE=$(mktemp)
+RAWFILE=$(mktemp)
+trap 'rm -f "$ERRFILE" "$RAWFILE"' EXIT
+
+if [ -n "$PY" ]; then
+  agy "${ARGS[@]}" --output-format json -p "$PROMPT" >"$RAWFILE" 2>"$ERRFILE"
+else
+  agy "${ARGS[@]}" --output-format text -p "$PROMPT" >"$RAWFILE" 2>"$ERRFILE"
+fi
+RC=$?
+
+if [ "$RC" -ne 0 ]; then
+  echo "ERROR: agy 실행 실패 (exit $RC)" >&2
+  head -20 "$ERRFILE" >&2
+  head -5 "$RAWFILE" >&2
+  exit 5
+fi
+
+if grep -qE 'no output produced|auto-denied' "$RAWFILE" 2>/dev/null; then
+  echo "ERROR: agy가 권한 문제로 응답을 내지 못했다. 브리프에 파일을 읽거나 명령을 실행하라는 지시가 없는지 확인할 것." >&2
+  head -5 "$RAWFILE" >&2
+  exit 6
+fi
+
+if [ -n "$PY" ]; then
+  "$PY" - "$RAWFILE" "${OUT:--}" <<'PYEOF'
+import io, json, sys
+
+raw_path, out_path = sys.argv[1], sys.argv[2]
+raw = io.open(raw_path, encoding="utf-8", errors="replace").read()
+
+try:
+    data = json.loads(raw)
+except Exception:
+    sys.stderr.write("ERROR: agy JSON 응답 파싱 실패\n" + raw[:500] + "\n")
+    sys.exit(7)
+
+status = data.get("status", "UNKNOWN")
+cid = data.get("conversation_id", "")
+text = (data.get("response") or "").strip("\n")
+
+# 모델이 글 전체를 코드펜스로 감싼 경우만 벗겨낸다
+lines = text.split("\n")
+if len(lines) >= 2 and lines[0].lstrip().startswith("```") and lines[-1].strip() == "```":
+    text = "\n".join(lines[1:-1])
+text = text.strip("\n") + "\n"
+
+if status != "SUCCESS":
+    sys.stderr.write("ERROR: agy status=%s\n%s\n" % (status, raw[:500]))
+    sys.exit(8)
+if not text.strip():
+    sys.stderr.write("ERROR: 빈 응답\n")
+    sys.exit(9)
+
+if out_path != "-":
+    with io.open(out_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+sys.stderr.write("CID=%s\nSTATUS=%s\nCHARS=%d\nOUT=%s\n"
+                 % (cid, status, len(text.replace("\n", "")), out_path))
+if out_path == "-":
+    sys.stdout.write(text)
+PYEOF
+  PRC=$?
+  [ "$PRC" -ne 0 ] && exit "$PRC"
+else
+  # python 없음: 텍스트 모드 폴백 (conversation_id 사용 불가)
+  if [ -z "$(tr -d '[:space:]' < "$RAWFILE")" ]; then
+    echo "ERROR: 빈 응답" >&2; exit 9
+  fi
+  if [ -n "$OUT" ]; then cp "$RAWFILE" "$OUT"; else cat "$RAWFILE"; fi
+  {
+    echo "CID="
+    echo "STATUS=SUCCESS"
+    echo "CHARS=$(tr -d '\n' < "$RAWFILE" | wc -m | tr -d ' ')"
+    echo "OUT=${OUT:--}"
+  } >&2
+fi
+
+exit 0
