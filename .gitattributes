@@ -1,0 +1,5 @@
+# 셸 스크립트가 CRLF로 체크아웃되면 bash가 깨진다. 작업 트리에서도 LF를 유지한다.
+* text=auto eol=lf
+
+# PowerShell 스크립트만 Windows 줄바꿈
+*.ps1 text eol=crlf
